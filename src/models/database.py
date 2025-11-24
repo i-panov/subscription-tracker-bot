@@ -1,17 +1,17 @@
 """
 Модели данных для трекера абонементов
 """
-import sqlite3
 import logging
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 from dataclasses import dataclass
-from src.config import Config
+# from src.config import Config  # not needed after edit
 
 # Настройка логирования
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Original dataclass definitions remain unchanged
 @dataclass
 class Subscription:
     """Модель абонемента"""
@@ -62,60 +62,23 @@ class Workout:
     workout_time: Optional[str] = None
     created_at: str = ""
 
+# New imports for SQLAlchemy
+from sqlalchemy.orm import Session
+from sqlalchemy import and_, or_, func, desc
+from src.models.database_engine import get_db_session, init_database
+from src.models.sqlalchemy_models import Subscription, Workout
+
 class Database:
-    """Класс для работы с базой данных"""
+    """Класс для работы с базой данных через SQLAlchemy"""
     
     def __init__(self):
-        self.db_path = Config.DATABASE_PATH
         self.init_database()
     
     def init_database(self):
         """Инициализация базы данных"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                
-                # Таблица абонементов
-                cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS subscriptions (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        user_id INTEGER NOT NULL,
-                        name TEXT NOT NULL,
-                        total_classes INTEGER NOT NULL,
-                        used_classes INTEGER DEFAULT 0,
-                        start_date TEXT NOT NULL,
-                        duration_days INTEGER,
-                        created_at TEXT NOT NULL
-                    )
-                ''')
-                
-                # Таблица занятий
-                cursor.execute('''
-                    CREATE TABLE IF NOT EXISTS workouts (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        subscription_id INTEGER NOT NULL,
-                        user_id INTEGER NOT NULL,
-                        workout_date TEXT NOT NULL,
-                        workout_time TEXT,
-                        created_at TEXT NOT NULL,
-                        FOREIGN KEY (subscription_id) REFERENCES subscriptions (id)
-                    )
-                ''')
-                
-                # Индексы для быстрого поиска
-                cursor.execute('''
-                    CREATE INDEX IF NOT EXISTS idx_subscriptions_user 
-                    ON subscriptions (user_id)
-                ''')
-                
-                cursor.execute('''
-                    CREATE INDEX IF NOT EXISTS idx_workouts_user_date 
-                    ON workouts (user_id, workout_date)
-                ''')
-                
-                conn.commit()
-                logger.info("База данных инициализирована успешно")
-                
+            init_database()
+            logger.info("База данных инициализирована успешно")
         except Exception as e:
             logger.error(f"Ошибка инициализации базы данных: {e}")
             raise
@@ -124,20 +87,21 @@ class Database:
                         start_date: str, duration_days: Optional[int] = None) -> int:
         """Добавление нового абонемента"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT INTO subscriptions 
-                    (user_id, name, total_classes, start_date, duration_days, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                ''', (user_id, name, total_classes, start_date, duration_days, 
-                      datetime.now().isoformat()))
-                
-                subscription_id = cursor.lastrowid
-                conn.commit()
-                logger.info(f"Абонемент добавлен: ID {subscription_id}")
-                return subscription_id
-                
+            with get_db_session() as db:
+                start_date_obj = datetime.strptime(start_date, "%Y-%m-%d").date()
+                subscription = Subscription(
+                    user_id=user_id,
+                    name=name,
+                    total_classes=total_classes,
+                    used_classes=0,
+                    start_date=start_date_obj,
+                    duration_days=duration_days,
+                    created_at=datetime.utcnow()
+                )
+                db.add(subscription)
+                db.refresh(subscription)
+                logger.info(f"Абонемент добавлен: ID {subscription.id}")
+                return subscription.id
         except Exception as e:
             logger.error(f"Ошибка добавления абонемента: {e}")
             raise
@@ -145,23 +109,12 @@ class Database:
     def get_user_subscriptions(self, user_id: int) -> List[Subscription]:
         """Получение всех абонементов пользователя"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT id, user_id, name, total_classes, used_classes, 
-                           start_date, duration_days, created_at
-                    FROM subscriptions 
-                    WHERE user_id = ?
-                    ORDER BY created_at DESC
-                ''', (user_id,))
-                
-                subscriptions = []
-                for row in cursor.fetchall():
-                    subscription = Subscription(*row)
-                    subscriptions.append(subscription)
-                
+            with get_db_session() as db:
+                subscriptions = db.query(Subscription)\
+                    .filter(Subscription.user_id == user_id)\
+                    .order_by(desc(Subscription.created_at))\
+                    .all()
                 return subscriptions
-                
         except Exception as e:
             logger.error(f"Ошибка получения абонементов: {e}")
             return []
@@ -169,20 +122,14 @@ class Database:
     def get_subscription(self, subscription_id: int, user_id: int) -> Optional[Subscription]:
         """Получение конкретного абонемента"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT id, user_id, name, total_classes, used_classes, 
-                           start_date, duration_days, created_at
-                    FROM subscriptions 
-                    WHERE id = ? AND user_id = ?
-                ''', (subscription_id, user_id))
-                
-                row = cursor.fetchone()
-                if row:
-                    return Subscription(*row)
-                return None
-                
+            with get_db_session() as db:
+                subscription = db.query(Subscription)\
+                    .filter(and_(
+                        Subscription.id == subscription_id,
+                        Subscription.user_id == user_id
+                    ))\
+                    .first()
+                return subscription
         except Exception as e:
             logger.error(f"Ошибка получения абонемента: {e}")
             return None
@@ -190,17 +137,17 @@ class Database:
     def update_subscription_usage(self, subscription_id: int, user_id: int) -> bool:
         """Обновление количества использованных занятий"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    UPDATE subscriptions 
-                    SET used_classes = used_classes + 1
-                    WHERE id = ? AND user_id = ?
-                ''', (subscription_id, user_id))
-                
-                conn.commit()
-                return cursor.rowcount > 0
-                
+            with get_db_session() as db:
+                subscription = db.query(Subscription)\
+                    .filter(and_(
+                        Subscription.id == subscription_id,
+                        Subscription.user_id == user_id
+                    ))\
+                    .first()
+                if subscription:
+                    subscription.used_classes += 1
+                    return True
+                return False
         except Exception as e:
             logger.error(f"Ошибка обновления абонемента: {e}")
             return False
@@ -209,24 +156,27 @@ class Database:
                    workout_date: str, workout_time: Optional[str] = None) -> int:
         """Добавление записи о занятии"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    INSERT INTO workouts 
-                    (subscription_id, user_id, workout_date, workout_time, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                ''', (subscription_id, user_id, workout_date, workout_time, 
-                      datetime.now().isoformat()))
-                
-                workout_id = cursor.lastrowid
-                conn.commit()
-                
-                # Обновляем счетчик использованных занятий
-                self.update_subscription_usage(subscription_id, user_id)
-                
-                logger.info(f"Занятие добавлено: ID {workout_id}")
-                return workout_id
-                
+            with get_db_session() as db:
+                workout_date_obj = datetime.strptime(workout_date, "%Y-%m-%d").date()
+                workout = Workout(
+                    subscription_id=subscription_id,
+                    user_id=user_id,
+                    workout_date=workout_date_obj,
+                    workout_time=workout_time,
+                    created_at=datetime.utcnow()
+                )
+                db.add(workout)
+                subscription = db.query(Subscription)\
+                    .filter(and_(
+                        Subscription.id == subscription_id,
+                        Subscription.user_id == user_id
+                    ))\
+                    .first()
+                if subscription:
+                    subscription.used_classes += 1
+                db.refresh(workout)
+                logger.info(f"Занятие добавлено: ID {workout.id}")
+                return workout.id
         except Exception as e:
             logger.error(f"Ошибка добавления занятия: {e}")
             raise
@@ -234,16 +184,15 @@ class Database:
     def check_workout_exists(self, user_id: int, workout_date: str) -> bool:
         """Проверка существования занятия в определенную дату"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                cursor.execute('''
-                    SELECT COUNT(*) FROM workouts 
-                    WHERE user_id = ? AND workout_date = ?
-                ''', (user_id, workout_date))
-                
-                count = cursor.fetchone()[0]
+            with get_db_session() as db:
+                workout_date_obj = datetime.strptime(workout_date, "%Y-%m-%d").date()
+                count = db.query(Workout)\
+                    .filter(and_(
+                        Workout.user_id == user_id,
+                        Workout.workout_date == workout_date_obj
+                    ))\
+                    .count()
                 return count > 0
-                
         except Exception as e:
             logger.error(f"Ошибка проверки занятия: {e}")
             return False
@@ -251,24 +200,17 @@ class Database:
     def delete_subscription(self, subscription_id: int, user_id: int) -> bool:
         """Удаление абонемента"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                
-                # Удаляем связанные занятия
-                cursor.execute('''
-                    DELETE FROM workouts 
-                    WHERE subscription_id = ?
-                ''', (subscription_id,))
-                
-                # Удаляем абонемент
-                cursor.execute('''
-                    DELETE FROM subscriptions 
-                    WHERE id = ? AND user_id = ?
-                ''', (subscription_id, user_id))
-                
-                conn.commit()
-                return cursor.rowcount > 0
-                
+            with get_db_session() as db:
+                subscription = db.query(Subscription)\
+                    .filter(and_(
+                        Subscription.id == subscription_id,
+                        Subscription.user_id == user_id
+                    ))\
+                    .first()
+                if subscription:
+                    db.delete(subscription)
+                    return True
+                return False
         except Exception as e:
             logger.error(f"Ошибка удаления абонемента: {e}")
             return False
@@ -276,62 +218,41 @@ class Database:
     def get_user_history(self, user_id: int) -> List[Dict[str, Any]]:
         """Получение истории пользователя (занятия и покупки)"""
         try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                
-                # История занятий
-                cursor.execute('''
-                    SELECT 'workout' as type, w.workout_date as date, 
-                           w.workout_time as time, s.name as subscription_name,
-                           NULL as classes_count, NULL as duration_days,
-                           w.created_at
-                    FROM workouts w
-                    JOIN subscriptions s ON w.subscription_id = s.id
-                    WHERE w.user_id = ?
-                    ORDER BY w.workout_date DESC, w.workout_time DESC
-                ''', (user_id,))
-                
+            with get_db_session() as db:
+                workouts_query = db.query(Workout, Subscription)\
+                    .join(Subscription, Workout.subscription_id == Subscription.id)\
+                    .filter(Workout.user_id == user_id)\
+                    .order_by(desc(Workout.workout_date), desc(Workout.workout_time))\
+                    .all()
                 workouts = []
-                for row in cursor.fetchall():
+                for workout, subscription in workouts_query:
                     workouts.append({
-                        'type': row[0],
-                        'date': row[1],
-                        'time': row[2],
-                        'subscription_name': row[3],
-                        'classes_count': row[4],
-                        'duration_days': row[5],
-                        'created_at': row[6]
+                        'type': 'workout',
+                        'date': workout.workout_date.isoformat(),
+                        'time': workout.workout_time,
+                        'subscription_name': subscription.name,
+                        'classes_count': None,
+                        'duration_days': subscription.duration_days,
+                        'created_at': workout.created_at.isoformat() if workout.created_at else None
                     })
-                
-                # История покупок абонементов
-                cursor.execute('''
-                    SELECT 'purchase' as type, s.start_date as date,
-                           NULL as time, s.name as subscription_name,
-                           s.total_classes as classes_count, s.duration_days,
-                           s.created_at
-                    FROM subscriptions s
-                    WHERE s.user_id = ?
-                    ORDER BY s.created_at DESC
-                ''', (user_id,))
-                
+                subscriptions_query = db.query(Subscription)\
+                    .filter(Subscription.user_id == user_id)\
+                    .order_by(desc(Subscription.created_at))\
+                    .all()
                 purchases = []
-                for row in cursor.fetchall():
+                for subscription in subscriptions_query:
                     purchases.append({
-                        'type': row[0],
-                        'date': row[1],
-                        'time': row[2],
-                        'subscription_name': row[3],
-                        'classes_count': row[4],
-                        'duration_days': row[5],
-                        'created_at': row[6]
+                        'type': 'purchase',
+                        'date': subscription.start_date.isoformat(),
+                        'time': None,
+                        'subscription_name': subscription.name,
+                        'classes_count': subscription.total_classes,
+                        'duration_days': subscription.duration_days,
+                        'created_at': subscription.created_at.isoformat() if subscription.created_at else None
                     })
-                
-                # Объединяем и сортируем по дате
                 all_history = workouts + purchases
                 all_history.sort(key=lambda x: x['date'], reverse=True)
-                
                 return all_history
-                
         except Exception as e:
             logger.error(f"Ошибка получения истории: {e}")
             return []
