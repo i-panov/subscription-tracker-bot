@@ -1,24 +1,30 @@
 """Обработчики для работы с абонементами"""
 import logging
 from datetime import datetime, date
+from enum import IntEnum
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 
-from src.models.database import Database
-
 # Настройка логирования
 logger = logging.getLogger(__name__)
 
-# Состояния для ConversationHandler (начинаем с 1, не с 0!)
-(ADD_NAME, ADD_CLASSES, ADD_DATE, ADD_DURATION,
- EXTEND_SUBSCRIPTION_ID, EXTEND_CLASSES,
- MARK_WORKOUT_DATE, MARK_WORKOUT_TIME) = range(1, 9)
+# Состояния для ConversationHandler
+class ConversationState(IntEnum):
+    ADD_NAME = 1
+    ADD_CLASSES = 2
+    ADD_DATE = 3
+    ADD_DURATION = 4
+    EXTEND_SUBSCRIPTION_ID = 5
+    EXTEND_CLASSES = 6
+    MARK_WORKOUT_DATE = 7
+    MARK_WORKOUT_TIME = 8
+
 
 async def show_subscriptions_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Показать список абонементов пользователя"""
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     subscriptions = db.get_user_subscriptions(user_id)
 
@@ -56,6 +62,7 @@ async def show_subscriptions_handler(update: Update, context: ContextTypes.DEFAU
         parse_mode='Markdown'
     )
 
+
 async def add_subscription_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Начать процесс добавления абонемента"""
     logger.info("=== add_subscription_handler вызван ===")
@@ -70,8 +77,9 @@ async def add_subscription_handler(update: Update, context: ContextTypes.DEFAULT
         logger.info("Обработка через команду")
         await update.message.reply_text(text, parse_mode='Markdown')
 
-    logger.info(f"Возвращаю состояние ADD_NAME={ADD_NAME}")
-    return ADD_NAME
+    logger.info(f"Возвращаю состояние ADD_NAME={ConversationState.ADD_NAME}")
+    return ConversationState.ADD_NAME
+
 
 async def add_subscription_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Получить название абонемента"""
@@ -80,13 +88,14 @@ async def add_subscription_name(update: Update, context: ContextTypes.DEFAULT_TY
     name = update.message.text.strip()
     if not name:
         await update.message.reply_text("❌ Название не может быть пустым. Попробуйте снова:")
-        return ADD_NAME
+        return ConversationState.ADD_NAME
 
     context.user_data['new_subscription_name'] = name
-    logger.info(f"Название сохранено: {name}, возвращаю состояние ADD_CLASSES={ADD_CLASSES}")
+    logger.info(f"Название сохранено: {name}, возвращаю состояние ADD_CLASSES={ConversationState.ADD_CLASSES}")
 
     await update.message.reply_text("✅ Название сохранено!\n\nТеперь введите количество занятий:")
-    return ADD_CLASSES
+    return ConversationState.ADD_CLASSES
+
 
 async def add_subscription_classes(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Получить количество занятий"""
@@ -104,11 +113,12 @@ async def add_subscription_classes(update: Update, context: ContextTypes.DEFAULT
             f"✅ Количество занятий: {classes}\n\n"
             f"Теперь введите дату старта (формат: ГГГГ-ММ-ДД, например: 2024-01-15):"
         )
-        return ADD_DATE
+        return ConversationState.ADD_DATE
 
     except ValueError:
         await update.message.reply_text("❌ Неверный формат. Введите положительное число:")
-        return ADD_CLASSES
+        return ConversationState.ADD_CLASSES
+
 
 async def add_subscription_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Получить дату старта"""
@@ -127,13 +137,14 @@ async def add_subscription_date(update: Update, context: ContextTypes.DEFAULT_TY
             f"Хотите указать срок действия? (в днях)\n"
             f"Отправьте число или нажмите /skip чтобы пропустить:"
         )
-        return ADD_DURATION
+        return ConversationState.ADD_DURATION
 
     except ValueError:
         await update.message.reply_text(
             "❌ Неверный формат даты. Используйте формат ГГГГ-ММ-ДД (например: 2024-01-15):"
         )
-        return ADD_DATE
+        return ConversationState.ADD_DATE
+
 
 async def add_subscription_duration(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Получить срок действия абонемента"""
@@ -152,11 +163,11 @@ async def add_subscription_duration(update: Update, context: ContextTypes.DEFAUL
             logger.info(f"Срок действия сохранён: {duration_days} дней")
         except ValueError:
             await update.message.reply_text("❌ Неверный формат. Введите положительное число или /skip:")
-            return ADD_DURATION
+            return ConversationState.ADD_DURATION
 
     # Сохраняем абонемент в базу данных
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     try:
         subscription_id = db.add_subscription(
@@ -199,12 +210,13 @@ async def add_subscription_duration(update: Update, context: ContextTypes.DEFAUL
         context.user_data.clear()
         return ConversationHandler.END
 
+
 async def mark_workout_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Начать процесс отметки занятия"""
     logger.info("=== mark_workout_handler вызван ===")
 
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     # Получаем активные абонементы
     subscriptions = db.get_user_subscriptions(user_id)
@@ -240,7 +252,8 @@ async def mark_workout_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         parse_mode='Markdown'
     )
 
-async def mark_workout_date_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def mark_workout_custom_date(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработка ввода даты занятия"""
     logger.info(f"mark_workout_date_input вызвана, текст: {update.message.text}")
 
@@ -252,7 +265,7 @@ async def mark_workout_date_input(update: Update, context: ContextTypes.DEFAULT_
         # Проверка что дата не в будущем
         if workout_date > date.today():
             await update.message.reply_text("❌ Нельзя отметить будущее занятие! Введите корректную дату:")
-            return MARK_WORKOUT_DATE
+            return ConversationState.MARK_WORKOUT_DATE
 
         workout_date_str = workout_date.strftime("%Y-%m-%d")
         context.user_data['workout_date'] = workout_date_str
@@ -260,7 +273,7 @@ async def mark_workout_date_input(update: Update, context: ContextTypes.DEFAULT_
 
         # Проверяем, не отмечали ли уже занятие в этот день
         user_id = update.effective_user.id
-        db = Database()
+        db = context.bot_data['db']
 
         if db.check_workout_exists(user_id, workout_date_str):
             keyboard = [
@@ -276,7 +289,7 @@ async def mark_workout_date_input(update: Update, context: ContextTypes.DEFAULT_
                 reply_markup=reply_markup,
                 parse_mode='Markdown'
             )
-            return MARK_WORKOUT_TIME
+            return ConversationState.MARK_WORKOUT_TIME
         else:
             # Если занятие не отмечали, запрашиваем время
             await update.message.reply_text(
@@ -284,15 +297,16 @@ async def mark_workout_date_input(update: Update, context: ContextTypes.DEFAULT_
                 "Введите время занятия (формат ЧЧ:ММ) или нажмите /skip:",
                 parse_mode='Markdown'
             )
-            return MARK_WORKOUT_TIME
+            return ConversationState.MARK_WORKOUT_TIME
 
     except ValueError:
         await update.message.reply_text(
             "❌ Неверный формат даты. Используйте формат ГГГГ-ММ-ДД:"
         )
-        return MARK_WORKOUT_DATE
+        return ConversationState.MARK_WORKOUT_DATE
 
-async def mark_workout_time_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+async def mark_workout_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Обработка ввода времени занятия"""
     logger.info(f"mark_workout_time_input вызвана, текст: {update.message.text}")
 
@@ -311,17 +325,18 @@ async def mark_workout_time_input(update: Update, context: ContextTypes.DEFAULT_
             await update.message.reply_text(
                 "❌ Неверный формат времени. Используйте формат ЧЧ:ММ или /skip:"
             )
-            return MARK_WORKOUT_TIME
+            return ConversationState.MARK_WORKOUT_TIME
 
     context.user_data['workout_time'] = workout_time
     return await save_workout(update, context)
+
 
 async def save_workout(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Сохранение занятия в базу данных"""
     logger.info("=== save_workout вызвана ===")
 
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     try:
         # Сохраняем данные в переменные перед очисткой
@@ -388,10 +403,11 @@ async def save_workout(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data.clear()
         return ConversationHandler.END
 
+
 async def extend_subscription_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Начать процесс продления абонемента"""
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     subscriptions = db.get_user_subscriptions(user_id)
 
@@ -425,10 +441,11 @@ async def extend_subscription_handler(update: Update, context: ContextTypes.DEFA
         parse_mode='Markdown'
     )
 
+
 async def delete_subscription_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Начать процесс удаления абонемента"""
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     subscriptions = db.get_user_subscriptions(user_id)
 
@@ -461,10 +478,11 @@ async def delete_subscription_handler(update: Update, context: ContextTypes.DEFA
         parse_mode='Markdown'
     )
 
+
 async def show_history_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Показать историю занятий и покупок"""
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
 
     history = db.get_user_history(user_id)
 
@@ -504,6 +522,7 @@ async def show_history_handler(update: Update, context: ContextTypes.DEFAULT_TYP
         reply_markup=reply_markup,
         parse_mode='Markdown'
     )
+
 
 async def cancel_add_subscription(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Отменить добавление абонемента"""

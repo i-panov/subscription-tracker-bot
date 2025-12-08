@@ -38,7 +38,7 @@ class Database:
                     used_classes=0,
                     start_date=start_date_obj,
                     duration_days=duration_days,
-                    created_at=datetime.utcnow()
+                    created_at=datetime.now()
                 )
                 db.add(subscription)
                 db.flush()  # Чтобы получить ID до коммита
@@ -106,18 +106,16 @@ class Database:
                     user_id=user_id,
                     workout_date=workout_date_obj,
                     workout_time=workout_time,
-                    created_at=datetime.utcnow()
+                    created_at=datetime.now()
                 )
                 db.add(workout)
                 db.flush()
 
                 # Обновляем счётчик использованных занятий
-                subscription = db.query(Subscription) \
-                    .filter(and_(
+                subscription = db.query(Subscription).filter(and_(
                     Subscription.id == subscription_id,
                     Subscription.user_id == user_id
-                )) \
-                    .first()
+                )).first()
                 if subscription:
                     subscription.used_classes += 1
 
@@ -133,12 +131,10 @@ class Database:
         try:
             with get_db_session() as db:
                 workout_date_obj = datetime.strptime(workout_date, "%Y-%m-%d").date()
-                count = db.query(Workout) \
-                    .filter(and_(
+                count = db.query(Workout).filter(and_(
                     Workout.user_id == user_id,
                     Workout.workout_date == workout_date_obj
-                )) \
-                    .count()
+                )).count()
                 return count > 0
         except Exception as e:
             logger.error(f"Ошибка проверки занятия: {e}")
@@ -148,12 +144,10 @@ class Database:
         """Удаление абонемента"""
         try:
             with get_db_session() as db:
-                subscription = db.query(Subscription) \
-                    .filter(and_(
+                subscription = db.query(Subscription).filter(and_(
                     Subscription.id == subscription_id,
                     Subscription.user_id == user_id
-                )) \
-                    .first()
+                )).first()
                 if subscription:
                     db.delete(subscription)
                     logger.info(f"Абонемент удалён: ID {subscription_id}")
@@ -167,12 +161,10 @@ class Database:
         """Продление абонемента (добавление занятий)"""
         try:
             with get_db_session() as db:
-                subscription = db.query(Subscription) \
-                    .filter(and_(
+                subscription = db.query(Subscription).filter(and_(
                     Subscription.id == subscription_id,
                     Subscription.user_id == user_id
-                )) \
-                    .first()
+                )).first()
                 if subscription:
                     subscription.total_classes += additional_classes
                     logger.info(f"Абонемент продлён: ID {subscription_id}, добавлено {additional_classes} занятий")

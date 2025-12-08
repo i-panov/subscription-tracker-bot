@@ -1,13 +1,13 @@
 """
 SQLAlchemy модели для трекера абонементов
 """
+from datetime import datetime, timedelta
+
 from sqlalchemy import (
-    Column, Integer, String, DateTime, Date, ForeignKey, Boolean, Text
+    Column, Integer, String, DateTime, Date, ForeignKey
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship
-from datetime import datetime, timedelta
-from typing import Optional
 
 Base = declarative_base()
 
@@ -22,7 +22,7 @@ class Subscription(Base):
     used_classes = Column(Integer, default=0, nullable=False)
     start_date = Column(Date, nullable=False)
     duration_days = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
     
     # Связи
     workouts = relationship("Workout", back_populates="subscription", cascade="all, delete-orphan")
@@ -64,7 +64,7 @@ class Workout(Base):
     user_id = Column(Integer, nullable=False, index=True)
     workout_date = Column(Date, nullable=False)
     workout_time = Column(String(5), nullable=True)  # Формат HH:MM
-    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    created_at = Column(DateTime, default=datetime.now, nullable=False)
     
     # Связи
     subscription = relationship("Subscription", back_populates="workouts")

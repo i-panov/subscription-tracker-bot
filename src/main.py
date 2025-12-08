@@ -1,34 +1,17 @@
 """
 Основной файл для запуска трекера абонементов
 """
-import logging
-from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters
-from src.config import Config
-from src.models.database import Database
+from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters
 
+from src.config import Config
+from src.handlers.callback_handlers import callback_handler
 # Импорт обработчиков
 from src.handlers.start_handler import start_handler
-from src.handlers.subscription_handlers import (
-    add_subscription_handler,
-    add_subscription_name,
-    add_subscription_classes,
-    add_subscription_date,
-    add_subscription_duration,
-    cancel_add_subscription,
-    mark_workout_handler,
-    mark_workout_date_input,
-    mark_workout_time_input,
-    show_subscriptions_handler,
-    extend_subscription_handler,
-    delete_subscription_handler,
-    show_history_handler,
-    # Импортируем константы состояний
-    ADD_NAME, ADD_CLASSES, ADD_DATE, ADD_DURATION,
-    MARK_WORKOUT_DATE, MARK_WORKOUT_TIME
-)
-from src.handlers.callback_handlers import callback_handler
+from src.handlers.subscription_handlers import *
+from src.handlers.subscription_handlers import ConversationState
+from src.models.database import Database
 
-# Настройка логирования
+import logging
 logging.basicConfig(
     level=getattr(logging, Config.LOG_LEVEL),
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -42,12 +25,16 @@ def main():
         Config.validate()
         logger.info("Конфигурация проверена успешно")
 
-        # Инициализация базы данных ОДИН РАЗ при старте
-        db = Database()
-        logger.info("База данных инициализирована")
-
         # Создание приложения бота
         application = Application.builder().token(Config.TELEGRAM_BOT_TOKEN).build()
+        
+        # Инициализация базы данных ОДИН РАЗ при старте
+        db = Database()
+        application.bot_data['db'] = db
+        
+        # Добавляем бота в контекст для обработчиков
+        application.bot_data['config'] = Config
+        logger.info("База данных инициализирована и сохранена в bot_data")
 
         # ConversationHandler для добавления абонемента
         add_subscription_conv = ConversationHandler(
@@ -56,10 +43,10 @@ def main():
                 CallbackQueryHandler(add_subscription_handler, pattern="^add_subscription$")
             ],
             states={
-                ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_name)],
-                ADD_CLASSES: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_classes)],
-                ADD_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_date)],
-                ADD_DURATION: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_duration)]
+                ConversationState.ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_name)],
+                ConversationState.ADD_CLASSES: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_classes)],
+                ConversationState.ADD_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_date)],
+                ConversationState.ADD_DURATION: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_subscription_duration)]
             },
             fallbacks=[CommandHandler("cancel", cancel_add_subscription)]
         )
@@ -71,8 +58,8 @@ def main():
                 CallbackQueryHandler(mark_workout_handler, pattern="^mark_workout$")
             ],
             states={
-                MARK_WORKOUT_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, mark_workout_date_input)],
-                MARK_WORKOUT_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, mark_workout_time_input)]
+                ConversationState.MARK_WORKOUT_DATE: [MessageHandler(filters.TEXT & ~filters.COMMAND, mark_workout_custom_date)],
+                ConversationState.MARK_WORKOUT_TIME: [MessageHandler(filters.TEXT & ~filters.COMMAND, mark_workout_time)]
             },
             fallbacks=[CommandHandler("cancel", start_handler)]
         )

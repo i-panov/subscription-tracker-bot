@@ -3,7 +3,6 @@
 """
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
-from src.models.database import Database
 
 async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Основной обработчик callback-запросов"""
@@ -12,7 +11,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     data = query.data
     user_id = update.effective_user.id
-    db = Database()
+    db = context.bot_data['db']
     
     try:
         # Навигация по меню
@@ -46,8 +45,8 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         
         # Выбор абонемента для отметки занятия
         elif data.startswith("select_subscription_"):
-            from src.handlers.subscription_handlers import mark_workout_date
-            return await mark_workout_date(update, context)
+            from src.handlers.subscription_handlers import mark_workout_custom_date
+            return await mark_workout_custom_date(update, context)
         
         # Выбор абонемента для продления
         elif data.startswith("extend_subscription_"):
